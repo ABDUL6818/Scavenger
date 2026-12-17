@@ -696,15 +696,7 @@ mod container_tests {
         },
     };
 
-    /// Build a minimal test-only `AppContainer` using in-memory fakes for all
-    /// trait-object services and stub configurations for infrastructure clients.
-    ///
-    /// This test verifies:
-    /// * All service traits are `dyn`-compatible.
-    /// * `AppContainer::new` accepts them without implicit ordering.
-    /// * No panics occur during construction with test config values.
-    #[test]
-    fn container_builds_with_test_fakes() {
+    fn test_container(verification: Arc<dyn VerificationService>) -> super::AppContainer {
         let email: Arc<dyn EmailService> = Arc::new(FakeEmailService::new());
         let notification: Arc<dyn NotificationService> = Arc::new(FakeNotificationService::new());
         let reporting: Arc<dyn ReportService> = Arc::new(FakeReportService::new());
@@ -713,7 +705,6 @@ mod container_tests {
         let cache = Cache::new(60);
         let cache_invalidation = Arc::new(CacheInvalidationManager::new());
         let audit = Arc::new(AuditService::new());
-        let verification: Arc<dyn VerificationService> = Arc::new(FakeVerificationService::new());
 
         // Search client with a test URL (no real connection made at construction).
         let search_config = SearchClientConfig {
@@ -738,7 +729,7 @@ mod container_tests {
 
         // Exercise the explicit constructor — this is the assertion: it compiles
         // and runs without panicking.
-        let container = super::AppContainer::new(
+        super::AppContainer::new(
             email,
             notification,
             reporting,
@@ -751,7 +742,34 @@ mod container_tests {
             search,
             archival,
             stellar,
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn containers_keep_injected_verification_state_isolated() {
+        let first = Arc::new(FakeVerificationService::new());
+        let second = Arc::new(FakeVerificationService::new());
+        let left = test_container(first.clone());
+        let right = test_container(second.clone());
+
+        left.verification
+            .approve_participant("alice".into(), "reviewer".into())
+            .await
+            .unwrap();
+        right.verification
+            .reject_participant("bob".into(), "missing ID".into(), "reviewer".into())
+            .await
+            .unwrap();
+
+        assert_eq!(first.approvals.lock().unwrap().as_slice(), &["alice"]);
+        assert!(first.rejections.lock().unwrap().is_empty());
+        assert_eq!(second.rejections.lock().unwrap().as_slice(), &["bob"]);
+        assert!(second.approvals.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn container_builds_with_test_fakes() {
+        let container = test_container(Arc::new(FakeVerificationService::new()));
 
         // Spot-check that the container fields are accessible.
         // (No network calls are made; these are all in-memory fakes or stubs.)
