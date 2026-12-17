@@ -345,3 +345,27 @@ fn test_contract_version_stored_on_initialize() {
     // After initialize_admin the contract must expose version == 2 (ApiVersion::V2).
     assert_eq!(client.get_contract_version(), 2u32);
 }
+
+// ── Storage migration across versions (issue #1886) ──────────────────────────
+
+/// Re-running `initialize_admin` on an upgraded/initialised contract must be
+/// rejected and must not rewrite the stored contract version.
+#[test]
+fn test_reinitialize_does_not_change_stored_version() {
+    let env = Env::default();
+    let (client, _admin) = setup(&env);
+    let second_admin = Address::generate(&env);
+    assert!(client.try_initialize_admin(&second_admin).is_err());
+    assert_eq!(client.get_contract_version(), 2u32);
+}
+
+/// Every version pair must resolve to the documented outcome, so a migration
+/// from any supported version to the current one is accepted exactly once.
+#[test]
+fn test_version_transition_matrix_matches_policy() {
+    assert_eq!(check_version_transition(1, 2), Ok(true));
+    assert_eq!(check_version_transition(2, 2), Ok(false));
+    assert!(check_version_transition(2, 1).is_err());
+    assert!(check_version_transition(1, 0).is_err());
+    assert!(check_version_transition(1, 99).is_err());
+}
