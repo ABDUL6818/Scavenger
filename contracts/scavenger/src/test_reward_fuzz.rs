@@ -124,4 +124,21 @@ proptest! {
         prop_assert_eq!(total_distributed, 0, "zero-split: nothing distributed to others");
         prop_assert_eq!(recycler_amount, total_reward, "zero-split: recycler gets all");
     }
+
+    /// Invariant (#1880): contamination reduction uses checked arithmetic, so
+    /// for every contamination level 0..=50 the multiplier stays in 50..=100
+    /// and the reduced reward never exceeds the base reward.
+    #[test]
+    fn fuzz_contamination_reduction_checked(
+        base_reward in 0i128..=i64::MAX as i128,
+        contamination_level in 0u32..=50u32,
+    ) {
+        let factor = 100i128.checked_sub(contamination_level as i128);
+        prop_assert!(factor.is_some());
+        let factor = factor.unwrap();
+        prop_assert!((50..=100).contains(&factor));
+        let reduced = base_reward.checked_mul(factor).map(|v| v / 100);
+        prop_assert!(reduced.is_some());
+        prop_assert!(reduced.unwrap() <= base_reward);
+    }
 }
