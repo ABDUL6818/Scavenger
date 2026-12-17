@@ -137,10 +137,15 @@ mod handler_contracts {
 
     use actix_web::{body::to_bytes, http::StatusCode, web, HttpResponse};
     use scavenger_backend::{
-        api::verification::retry_verification,
+        api::verification::{
+            approve_participant, reject_participant, retry_verification, submit_document, ApprovalRequest,
+            DocumentUploadRequest, RejectionRequest,
+        },
         services::{verification::MAX_VERIFICATION_RETRIES, DefaultVerificationService, VerificationService},
     };
     use serde_json::{json, Value};
+
+    use super::{validate_doc_type, validate_required, validate_url};
 
     async fn response_json(response: HttpResponse) -> Value {
         serde_json::from_slice(&to_bytes(response.into_body()).await.unwrap()).unwrap()
@@ -173,5 +178,51 @@ mod handler_contracts {
         let after = service.get_verification_status("alice".into()).await.unwrap();
         assert_eq!(after.retry_count, MAX_VERIFICATION_RETRIES);
         assert_eq!(after.last_retry_at, before.last_retry_at);
+    }
+    #[actix_web::test]
+    async fn approval_and_rejection_report_the_same_required_fields() {
+        let service: Arc<dyn VerificationService> = Arc::new(DefaultVerificationService::new());
+        let data = web::Data::new(service);
+        let approval = web::Json(ApprovalRequest {
+            participant_id: "  ".into(),
+            reviewer_id: "\t".into(),
+        });
+        let rejection = web::Json(RejectionRequest {
+            participant_id: approval.participant_id.clone(),
+            reviewer_id: approval.reviewer_id.clone(),
+            reason: "missing ID".into(),
+        });
+        let expected = json!([
+            validate_required("", "participant_id").unwrap(),
+            validate_required("", "reviewer_id").unwrap(),
+        ]);
+
+        for response in [
+            approve_participant(approval, data.clone()).await,
+            reject_participant(rejection, data).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+            assert_eq!(response_json(response).await["error"]["fields"], expected);
+        }
+    }
+
+    #[actix_web::test]
+    async fn document_upload_returns_all_shared_validation_errors_after_sanitization() {
+        let service: Arc<dyn VerificationService> = Arc::new(DefaultVerificationService::new());
+        let request = web::Json(DocumentUploadRequest {
+            participant_id: " \0 ".into(),
+            doc_type: "\t".into(),
+            url: " ftp://example.org/id ".into(),
+        });
+        let response = submit_document(request, web::Data::new(service)).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            response_json(response).await["error"]["fields"],
+            json!([
+                validate_required("", "participant_id").unwrap(),
+                validate_doc_type("").unwrap(),
+                validate_url("ftp://example.org/id", "url").unwrap(),
+            ])
+        );
     }
 }
