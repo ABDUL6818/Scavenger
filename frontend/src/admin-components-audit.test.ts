@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, existsSync } from 'fs'
+import ts from 'typescript'
 import path from 'path'
 
 describe('Admin Components Audit', () => {
@@ -10,116 +11,60 @@ describe('Admin Components Audit', () => {
     return (
       filename.endsWith('.tsx') &&
       !filename.endsWith('.test.tsx') &&
-      filename[0] !== filename[0].toLowerCase()
+      /^[A-Z]/.test(filename)
     )
   }
 
-  function getComponentName(filename: string): string {
-    return filename.replace('.tsx', '')
+  const tabs = readdirSync(adminComponentsDir)
+    .filter(isComponentFile)
+    .map((file) => path.basename(file, '.tsx'))
+    .sort()
+
+  function parseSource(file: string) {
+    return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest)
   }
 
-  function searchForComponentUsage(componentName: string): boolean {
-    try {
-      const pattern = new RegExp(`\\b${componentName}\\b`, 'g')
-
-      function searchDir(dir: string): boolean {
-        const entries = readdirSync(dir, { withFileTypes: true })
-
-        for (const entry of entries) {
-          if (entry.isDirectory()) {
-            if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name === '.git') {
-              continue
-            }
-            if (searchDir(path.join(dir, entry.name))) {
-              return true
-            }
-          } else if (
-            entry.isFile() &&
-            (entry.name.endsWith('.tsx') || entry.name.endsWith('.ts'))
-          ) {
-            const filePath = path.join(dir, entry.name)
-            // Skip the component's own file
-            if (filePath.includes(`components/admin/${componentName}`)) {
-              continue
-            }
-            try {
-              const content = readFileSync(filePath, 'utf-8')
-              if (pattern.test(content)) {
-                return true
-              }
-            } catch {
-              // Ignore read errors
-            }
-          }
-        }
-        return false
-      }
-
-      return searchDir(srcDir)
-    } catch {
-      return false
-    }
-  }
-
-  describe('admin component usage audit', () => {
-    it('should have documented all admin components', () => {
-      if (existsSync(adminComponentsDir)) {
-        const files = readdirSync(adminComponentsDir)
-        const componentFiles = files.filter(isComponentFile)
-        expect(componentFiles.length).toBeGreaterThan(0)
-      }
+  it('exports every admin tab and no orphaned tabs from the public entry point', () => {
+    const entry = parseSource(path.join(adminComponentsDir, 'index.ts'))
+    const exports = entry.statements.flatMap((statement) => {
+      if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) return []
+      const clause = statement.exportClause
+      if (!clause || !ts.isNamedExports(clause)) return []
+      return clause.elements
+        .filter((item) => !item.isTypeOnly && item.name.text.endsWith('Tab'))
+        .map((item) => item.name.text)
     })
 
-    it('should verify OverviewTab is used', () => {
-      const isUsed = searchForComponentUsage('OverviewTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify UsersTab is used', () => {
-      const isUsed = searchForComponentUsage('UsersTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify DisputesTab is used', () => {
-      const isUsed = searchForComponentUsage('DisputesTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify ConfigTab is used', () => {
-      const isUsed = searchForComponentUsage('ConfigTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify AuditLogTab is used', () => {
-      const isUsed = searchForComponentUsage('AuditLogTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify SystemHealthTab is used', () => {
-      const isUsed = searchForComponentUsage('SystemHealthTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify WastesTab is used', () => {
-      const isUsed = searchForComponentUsage('WastesTab')
-      expect(isUsed).toBe(true)
-    })
-
-    it('should verify IncentivesTab is used', () => {
-      const isUsed = searchForComponentUsage('IncentivesTab')
-      expect(isUsed).toBe(true)
-    })
+    expect(tabs.length).toBeGreaterThan(0)
+    expect(exports.sort()).toEqual(tabs)
   })
 
-  describe('admin components are exported', () => {
-    it('should export admin components from index', () => {
-      const indexPath = path.join(adminComponentsDir, 'index.ts')
-      if (existsSync(indexPath)) {
-        const content = readFileSync(indexPath, 'utf-8')
-        expect(content).toContain('export')
-        expect(content).toContain('Tab')
+  it('renders each tab through a dashboard import, including aliased imports', () => {
+    const page = parseSource(path.join(srcDir, 'pages/AdminDashboardPage.tsx'))
+    const rendered = new Set<string>()
+    function visit(node: ts.Node) {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        rendered.add(node.tagName.getText(page))
       }
-    })
+      ts.forEachChild(node, visit)
+    }
+    visit(page)
+
+    const used = new Set<string>()
+    for (const statement of page.statements) {
+      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
+      if (statement.moduleSpecifier.text !== '@/components/admin') continue
+      const clause = statement.importClause
+      const bindings = clause?.namedBindings
+      if (clause?.isTypeOnly || !bindings || !ts.isNamedImports(bindings)) continue
+      for (const item of bindings.elements) {
+        if (!item.isTypeOnly && rendered.has(item.name.text)) {
+          used.add((item.propertyName ?? item.name).text)
+        }
+      }
+    }
+
+    expect(tabs.filter((tab) => !used.has(tab))).toEqual([])
   })
 
   describe('admin components have tests', () => {
@@ -151,32 +96,6 @@ describe('Admin Components Audit', () => {
         componentFiles.forEach((file) => {
           expect(file).toMatch(/^[A-Z][a-zA-Z0-9]*\.tsx$/)
         })
-      }
-    })
-  })
-
-  describe('admin panel integration', () => {
-    it('should be used in AdminDashboardPage', () => {
-      const adminPagePath = path.join(srcDir, 'pages', 'AdminDashboardPage.tsx')
-      if (existsSync(adminPagePath)) {
-        const content = readFileSync(adminPagePath, 'utf-8')
-        expect(content).toContain('import')
-        expect(content).toContain('admin')
-      }
-    })
-  })
-
-  describe('cleanup readiness', () => {
-    it('should list all unused components for potential removal', () => {
-      if (existsSync(adminComponentsDir)) {
-        const files = readdirSync(adminComponentsDir)
-        const componentFiles = files.filter(isComponentFile)
-        const unusedComponents = componentFiles.filter(
-          (f) => !searchForComponentUsage(getComponentName(f))
-        )
-
-        // All components should be used - verify none are orphaned
-        expect(unusedComponents.length).toBe(0)
       }
     })
   })
