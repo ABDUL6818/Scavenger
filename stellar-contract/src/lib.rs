@@ -15,6 +15,8 @@ mod storage_optimizer;
 mod storage_utils;
 #[cfg(test)]
 mod test_factories;
+#[cfg(test)]
+mod test_fixtures;
 mod types;
 pub mod types_domains;
 mod upgrade;

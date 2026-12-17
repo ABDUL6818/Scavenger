@@ -17,17 +17,13 @@ use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, String};
 use crate::storage_keys::CONTRACT_VERSION;
 use crate::upgrade::{ProxyState, UpgradeHistory, UpgradeProposal, UpgradeStatus};
 use crate::versioning::{check_version_transition, ApiVersion};
+use crate::test_fixtures::setup_admin_contract;
 use crate::{ParticipantRole, ScavengerContract, ScavengerContractClient, WasteType};
 
 // ── Setup helper ──────────────────────────────────────────────────────────────
 
 fn setup(env: &Env) -> (ScavengerContractClient<'_>, Address) {
-    let contract_id = env.register_contract(None, ScavengerContract);
-    let client = ScavengerContractClient::new(env, &contract_id);
-    let admin = Address::generate(env);
-    env.mock_all_auths();
-    client.initialize_admin(&admin);
-    (client, admin)
+    setup_admin_contract(env)
 }
 
 // ── Storage key constant tests ────────────────────────────────────────────────
