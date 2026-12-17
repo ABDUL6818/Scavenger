@@ -33,7 +33,7 @@ export function decisionRecords() {
     .map(name => {
       const path = `docs/adr/${name}`
       const text = prose(read(path))
-      const decision = text.match(/^## Decision\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/im)?.[1] ?? ''
+      const decision = text.split(/^## Decision\b[^\n]*\n/im)[1]?.split(/^## /m)[0] ?? ''
       return { path, text, decision }
     })
 }
