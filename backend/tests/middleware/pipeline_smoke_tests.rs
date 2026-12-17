@@ -8,6 +8,8 @@
 //! through unchanged.
 
 use actix_web::{test, web, App, HttpResponse};
+use std::fs;
+use std::path::Path;
 
 use scavenger_backend::middleware::{
     IdempotencyMiddleware, RateLimitConfig, RateLimitMiddleware, RequestIdMiddleware, ValidationMiddleware,
@@ -78,4 +80,61 @@ async fn active_pipeline_still_rejects_malformed_write_payload() {
     // with a 4xx — what matters for this smoke test is that removing CSRF
     // didn't leave the pipeline unable to produce a response at all.
     assert!(resp.status().as_u16() < 500);
+}
+
+#[test]
+fn production_middleware_is_registered_once_in_inbound_order() {
+    let main = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/main.rs"))
+        .expect("main.rs is readable");
+    let registrations = [
+        ".wrap(IdempotencyMiddleware::new())",
+        ".wrap(RateLimitMiddleware::new(rate_limit_config.clone()))",
+        ".wrap(ValidationMiddleware)",
+        ".wrap(RequestIdMiddleware)",
+    ];
+    let positions: Vec<_> = registrations
+        .iter()
+        .map(|registration| {
+            assert_eq!(main.matches(registration).count(), 1, "expected one {registration}");
+            main.find(registration).unwrap()
+        })
+        .collect();
+
+    assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
+#[actix_web::test]
+async fn validation_rejection_retains_request_id_and_skips_handler() {
+    use actix_web::http::StatusCode;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handler_calls = calls.clone();
+    let app = test::init_service(
+        App::new()
+            .wrap(IdempotencyMiddleware::new())
+            .wrap(RateLimitMiddleware::new(RateLimitConfig::default()))
+            .wrap(ValidationMiddleware)
+            .wrap(RequestIdMiddleware)
+            .route("/write", web::post().to(move || {
+                let calls = handler_calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    HttpResponse::Ok().finish()
+                }
+            })),
+    )
+    .await;
+
+    let request = test::TestRequest::post()
+        .uri("/write")
+        .insert_header(("x-request-id", "validation-rejection-1"))
+        .insert_header(("content-type", "text/plain"))
+        .set_payload("not json")
+        .to_request();
+    let response = test::call_service(&app, request).await;
+
+    assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(response.headers().get("x-request-id").unwrap(), "validation-rejection-1");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
