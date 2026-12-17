@@ -6,6 +6,7 @@
 // callers, tests, and integration harnesses can reference Error variants
 // without importing through lib.rs indirection.
 mod analytics;
+mod constants;
 mod audit_log;
 pub mod errors;
 mod events;
@@ -1152,7 +1153,7 @@ impl ScavengerContract {
                     // #923: apply multipliers here instead of double-distributing
                     let cert_multiplier = p.certification.reward_multiplier() as u128;
                     let tier_multiplier = p.tier.reward_multiplier() as u128;
-                    let adjusted_share = (collector_share * cert_multiplier * tier_multiplier) / 10000;
+                    let adjusted_share = (collector_share * cert_multiplier * tier_multiplier) / constants::BASIS_POINTS_DIVISOR;
                     total_distributed = total_distributed
                         .checked_add(adjusted_share)
                         .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
@@ -1179,7 +1180,7 @@ impl ScavengerContract {
                 if let Some(participant) = env.storage().instance().get::<_, Participant>(&key) {
                     let cert_multiplier = participant.certification.reward_multiplier() as u128;
                     let tier_multiplier = participant.tier.reward_multiplier() as u128;
-                    let adjusted_total = (submitter_total * cert_multiplier * tier_multiplier) / 10000;
+                    let adjusted_total = (submitter_total * cert_multiplier * tier_multiplier) / constants::BASIS_POINTS_DIVISOR;
 
                     let mut participant = participant; // make mutable
                     participant.total_tokens_earned = participant
@@ -1192,8 +1193,8 @@ impl ScavengerContract {
                     Self::add_to_total_tokens(env, adjusted_total);
 
                     // Emit two events to preserve existing behaviour / test expectations
-                    let adjusted_owner_share = (owner_share * cert_multiplier * tier_multiplier) / 10000;
-                    let adjusted_recycler_amount = (recycler_amount * cert_multiplier * tier_multiplier) / 10000;
+                    let adjusted_owner_share = (owner_share * cert_multiplier * tier_multiplier) / constants::BASIS_POINTS_DIVISOR;
+                    let adjusted_recycler_amount = (recycler_amount * cert_multiplier * tier_multiplier) / constants::BASIS_POINTS_DIVISOR;
                     events::emit_tokens_rewarded(env, &material.submitter, adjusted_owner_share, waste_id as u128);
                     if adjusted_recycler_amount > 0 {
                         events::emit_tokens_rewarded(
@@ -1590,7 +1591,7 @@ impl ScavengerContract {
         }
 
         // Calculate reward: (weight in kg) * reward_points
-        let weight_kg = waste_amount / 1000;
+        let weight_kg = waste_amount / constants::GRAMS_PER_KG;
         weight_kg
             .checked_mul(incentive.reward_points)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow))
@@ -3897,7 +3898,7 @@ impl ScavengerContract {
         reporter.require_auth();
         Self::require_not_paused(&env);
 
-        let weight_kg = material.weight / 1000;
+        let weight_kg = material.weight / constants::GRAMS_PER_KG;
         let total_reward = (incentive.reward_points as i128)
             .checked_mul(weight_kg as i128)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
@@ -5133,7 +5134,7 @@ impl ScavengerContract {
             panic_with_error!(&env, Error::IncentiveInactive);
         }
 
-        let weight_kg = material.weight / 1000;
+        let weight_kg = material.weight / constants::GRAMS_PER_KG;
         let base_reward = (incentive.reward_points as i128)
             .checked_mul(weight_kg as i128)
             .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow));
