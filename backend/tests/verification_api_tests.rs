@@ -131,3 +131,47 @@ fn test_validate_url_with_subdomain() {
     let result = validate_url("https://cdn.example.com/documents/doc.pdf", "url");
     assert!(result.is_none());
 }
+
+mod handler_contracts {
+    use std::sync::Arc;
+
+    use actix_web::{body::to_bytes, http::StatusCode, web, HttpResponse};
+    use scavenger_backend::{
+        api::verification::retry_verification,
+        services::{verification::MAX_VERIFICATION_RETRIES, DefaultVerificationService, VerificationService},
+    };
+    use serde_json::{json, Value};
+
+    async fn response_json(response: HttpResponse) -> Value {
+        serde_json::from_slice(&to_bytes(response.into_body()).await.unwrap()).unwrap()
+    }
+
+    #[actix_web::test]
+    async fn retry_handler_respects_attempts_already_used_through_the_service() {
+        let service: Arc<dyn VerificationService> = Arc::new(DefaultVerificationService::new());
+        service.start_verification("alice".into()).await.unwrap();
+        for _ in 1..MAX_VERIFICATION_RETRIES {
+            service.retry_verification("alice".into()).await.unwrap();
+        }
+
+        let data = web::Data::new(service.clone());
+        let last = retry_verification(web::Path::from(" alice ".to_owned()), data.clone()).await;
+        assert_eq!(last.status(), StatusCode::OK);
+        let body = response_json(last).await;
+        assert_eq!(body["success"], true);
+        assert_eq!(body["data"]["participant_id"], "alice");
+        assert_eq!(body["data"]["retry_count"], MAX_VERIFICATION_RETRIES);
+
+        let before = service.get_verification_status("alice".into()).await.unwrap();
+        let error = service.retry_verification("alice".into()).await.unwrap_err();
+        let denied = retry_verification(web::Path::from("alice".to_owned()), data).await;
+        assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response_json(denied).await,
+            json!({"success": false, "data": null, "error": error})
+        );
+        let after = service.get_verification_status("alice".into()).await.unwrap();
+        assert_eq!(after.retry_count, MAX_VERIFICATION_RETRIES);
+        assert_eq!(after.last_retry_at, before.last_retry_at);
+    }
+}
