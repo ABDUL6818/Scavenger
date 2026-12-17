@@ -1,8 +1,16 @@
 use crate::cache::invalidation::{CacheInvalidationManager, InvalidationEvent};
 use crate::cache::Cache;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+
+/// Lock a mutex, recovering the guard if a previous holder panicked (#1872).
+///
+/// Warming state is a plain cache of tasks and a timestamp, so a poisoned lock
+/// holds no invariant worth crashing the process over; recover instead of panic.
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Debug, Clone)]
 pub struct WarmTask {
@@ -37,18 +45,18 @@ impl CacheWarmer {
     }
 
     pub async fn register_warming_task(&self, task: WarmTask) {
-        self.warming_tasks.lock().unwrap().insert(task.key.clone(), task);
+        lock_recover(&self.warming_tasks).insert(task.key.clone(), task);
     }
 
     pub async fn warm_on_startup(&self) {
         tracing::info!("running startup cache warming");
-        let tasks = self.warming_tasks.lock().unwrap().clone();
+        let tasks = lock_recover(&self.warming_tasks).clone();
         let mut count = 0;
         for (_, task) in tasks {
             self.cache.set(task.key.clone(), task.data.clone());
             count += 1;
         }
-        *self.last_warm.lock().unwrap() = chrono::Utc::now();
+        *lock_recover(&self.last_warm) = chrono::Utc::now();
         tracing::info!(entries_warmed = count, "startup warming complete");
     }
 
@@ -64,5 +72,23 @@ impl CacheWarmer {
 
     pub fn get_warming_tasks(&self) -> Arc<Mutex<HashMap<String, WarmTask>>> {
         Arc::clone(&self.warming_tasks)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lock_recover_returns_guard_after_poisoning() {
+        let shared = Arc::new(Mutex::new(7_u32));
+        let poisoner = Arc::clone(&shared);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("fresh lock");
+            panic!("poison the mutex");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        assert_eq!(*lock_recover(&shared), 7);
     }
 }
