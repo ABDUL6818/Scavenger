@@ -1,6 +1,6 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import { FixedSizeList, type ListChildComponentProps } from 'react-window'
+import { List as VirtualList, type RowComponentProps } from 'react-window'
 import { LayoutGrid, List, SlidersHorizontal, X, Zap, GitCompare } from 'lucide-react'
 import { useIncentives } from '@/hooks/useIncentives'
 import { useIncentivesClaim } from '@/hooks/useIncentivesClaim'
@@ -123,13 +123,14 @@ interface RowData {
   onCardClick: (inc: Incentive) => void
 }
 
-function VirtualRow({ index, style, data }: ListChildComponentProps<RowData>) {
+function VirtualRow({ index, style, data }: RowComponentProps<{ data: RowData }>) {
   const { t } = useTranslation()
   const row = data.items[index]
   if (!row) return null
 
   if (data.viewMode === 'list') {
     const inc = row[0]
+    if (!inc) return null
     return (
       <div style={style} className="px-1 py-1">
         <div
@@ -589,16 +590,14 @@ export function IncentivesMarketplacePage() {
 
       {!isLoading && processed.length > 0 && (
         <div ref={containerRef} className="w-full min-w-0">
-          <FixedSizeList
-            height={containerHeight}
-            width={containerWidth || '100%'}
-            itemCount={rows.length}
-            itemSize={rowHeight}
-            itemData={rowData}
+          <VirtualList
+            style={{ height: containerHeight, width: containerWidth || '100%' }}
+            rowCount={rows.length}
+            rowHeight={rowHeight}
+            rowComponent={VirtualRow}
+            rowProps={{ data: rowData }}
             overscanCount={OVERSCAN}
-          >
-            {VirtualRow}
-          </FixedSizeList>
+          />
         </div>
       )}
 
