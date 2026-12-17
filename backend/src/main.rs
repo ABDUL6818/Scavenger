@@ -39,10 +39,8 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // #1159: Load all application config from the central config module.
-    let app_config = AppConfig::from_env();
-    app_config
-        .validate()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    // Fail fast: `load` validates before the server starts (#1870).
+    let app_config = AppConfig::load().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
     // #1699: Structured logging via `tracing`. JSON output is the default in
     // production (and whenever `LOG_FORMAT=json`); pretty output is used for

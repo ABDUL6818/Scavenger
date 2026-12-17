@@ -72,6 +72,10 @@ impl AppConfig {
             .map(|v| v == "1" || v.to_lowercase() == "true")
             .unwrap_or(false);
 
+        if self.csrf_secret.trim().is_empty() {
+            return Err("CSRF_SECRET must not be empty or whitespace-only.".to_string());
+        }
+
         if self.csrf_secret == "change-me-in-production" && !allow_insecure {
             return Err("CSRF_SECRET is set to the insecure default. \
                  Set a strong secret or set ALLOW_INSECURE_CSRF=1 to suppress this check."
@@ -109,6 +113,17 @@ impl AppConfig {
         }
 
         Ok(())
+    }
+
+    /// Load and validate configuration in one step.
+    ///
+    /// This is the fail-fast entry point for startup: it reads the environment
+    /// with [`AppConfig::from_env`] and then runs [`AppConfig::validate`], so an
+    /// invalid or insecure configuration never reaches the server.
+    pub fn load() -> Result<Self, String> {
+        let cfg = Self::from_env();
+        cfg.validate()?;
+        Ok(cfg)
     }
 
     /// Returns `true` when `log_format` is `"json"` (case-insensitive).
@@ -272,6 +287,59 @@ mod tests {
         };
         let err = cfg.validate().unwrap_err();
         assert!(err.contains("REDIS_URL"));
+    }
+
+    // ── validate: CSRF_SECRET presence ────────────────────────────────────
+
+    #[test]
+    fn test_validate_rejects_empty_csrf_secret() {
+        std::env::remove_var("ALLOW_INSECURE_CSRF");
+        let cfg = AppConfig {
+            log_format: "pretty".to_string(),
+            csrf_secret: String::new(),
+            allowed_origins: "http://localhost:3000".to_string(),
+            redis_url: None,
+        };
+        let err = cfg.validate().unwrap_err();
+        assert!(err.contains("CSRF_SECRET"));
+    }
+
+    #[test]
+    fn test_validate_rejects_whitespace_csrf_secret() {
+        std::env::remove_var("ALLOW_INSECURE_CSRF");
+        let cfg = AppConfig {
+            log_format: "pretty".to_string(),
+            csrf_secret: "   \t".to_string(),
+            allowed_origins: "http://localhost:3000".to_string(),
+            redis_url: None,
+        };
+        assert!(cfg.validate().is_err());
+    }
+
+    // ── load: fail-fast entry point ───────────────────────────────────────
+
+    #[test]
+    fn test_load_fails_fast_on_insecure_default_secret() {
+        std::env::remove_var("ALLOW_INSECURE_CSRF");
+        std::env::set_var("CSRF_SECRET", "change-me-in-production");
+        let result = AppConfig::load();
+        std::env::remove_var("CSRF_SECRET");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_load_succeeds_with_valid_environment() {
+        std::env::set_var("ALLOW_INSECURE_CSRF", "1");
+        std::env::set_var("CSRF_SECRET", "super-strong-random-secret-xyz");
+        std::env::set_var("LOG_FORMAT", "json");
+        std::env::set_var("ALLOWED_ORIGINS", "https://app.example.com");
+        let result = AppConfig::load();
+        for key in ["ALLOW_INSECURE_CSRF", "CSRF_SECRET", "LOG_FORMAT", "ALLOWED_ORIGINS"] {
+            std::env::remove_var(key);
+        }
+        let cfg = result.expect("valid environment should load");
+        assert!(cfg.use_json_logging());
+        assert_eq!(cfg.allowed_origins, "https://app.example.com");
     }
 
     #[test]
