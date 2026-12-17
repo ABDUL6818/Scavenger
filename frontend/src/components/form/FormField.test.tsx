@@ -49,6 +49,23 @@ describe('FormField', () => {
     expect(screen.getByText('This field is required')).toBeInTheDocument()
   })
 
+  it('clears the accessible error without losing the edited value', async () => {
+    const user = userEvent.setup()
+    const field = { id: 'email', label: 'Email', type: 'email' }
+    const { rerender } = render(<FormField {...field} error="Enter a valid email" />)
+    const input = screen.getByRole('textbox', { name: 'Email' })
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input).toHaveAccessibleDescription('Enter a valid email')
+
+    await user.type(input, 'alice@example.org')
+    rerender(<FormField {...field} />)
+    const corrected = screen.getByRole('textbox', { name: 'Email' })
+    expect(corrected).toHaveValue('alice@example.org')
+    expect(corrected).not.toHaveAttribute('aria-invalid', 'true')
+    expect(corrected).not.toHaveAccessibleDescription()
+    expect(screen.queryByText('Enter a valid email')).not.toBeInTheDocument()
+  })
+
   it('applies error styling when error is present', () => {
     const { container } = render(
       <FormField id="test-input" label="Test" type="text" error="Error message" />
