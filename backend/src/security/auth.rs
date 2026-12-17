@@ -232,4 +232,61 @@ mod tests {
         let e: AuthError = VerifyError::InsufficientScope { required: "x".into() }.into();
         assert!(matches!(e, AuthError::Forbidden(_)));
     }
+
+    #[test]
+    fn expiry_boundary_is_exact_and_does_not_change_claims() {
+        let now = Utc::now();
+        let claims = TokenClaims {
+            sub: "user-1".into(),
+            scopes: vec!["waste:read".into()],
+            expires_at: now,
+        };
+        let original = claims.clone();
+
+        assert_eq!(verify_token(&claims, now - Duration::nanoseconds(1)), Ok(&claims));
+        assert_eq!(verify_token(&claims, now), Err(VerifyError::Expired));
+        assert_eq!(verify_token(&claims, now + Duration::nanoseconds(1)), Err(VerifyError::Expired));
+        assert_eq!(claims, original);
+    }
+
+    #[test]
+    fn expired_token_takes_precedence_over_missing_scope() {
+        let now = Utc::now();
+        let claims = TokenClaims {
+            sub: "user-1".into(),
+            scopes: vec![],
+            expires_at: now,
+        };
+
+        assert_eq!(verify_and_check_scope(&claims, "waste:write", now), Err(VerifyError::Expired));
+    }
+
+    #[test]
+    fn scope_matching_is_exact_and_case_sensitive() {
+        let claims = make_claims(vec!["waste:read"], Duration::hours(1));
+        for denied in ["waste", "waste:write", "WASTE:READ", "waste:read ", ""] {
+            assert_eq!(
+                check_scope(&claims, denied),
+                Err(VerifyError::InsufficientScope { required: denied.into() })
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_claims_are_rejected_during_deserialization() {
+        let now = Utc::now().to_rfc3339();
+        for value in [
+            serde_json::json!({"sub": "user-1", "scopes": ["waste:read"]}),
+            serde_json::json!({"sub": "user-1", "scopes": "waste:read", "expires_at": now}),
+            serde_json::json!({"sub": "user-1", "scopes": [], "expires_at": "not-a-date"}),
+        ] {
+            assert!(serde_json::from_value::<TokenClaims>(value).is_err());
+        }
+    }
+
+    #[test]
+    fn malformed_verification_error_maps_to_invalid_token() {
+        let error: AuthError = VerifyError::Malformed("bad signature".into()).into();
+        assert!(matches!(error, AuthError::InvalidToken));
+    }
 }
