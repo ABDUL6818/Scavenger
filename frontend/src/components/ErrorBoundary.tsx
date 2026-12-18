@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
-import { EmptyState } from './EmptyState'
+import { EmptyState } from '@/components/ui/EmptyState'
 
 interface Props {
   children: ReactNode
@@ -29,15 +29,15 @@ interface DefaultFallbackProps {
 function DefaultFallback({ error, onRetry }: DefaultFallbackProps) {
   const { t } = useTranslation()
   return (
-    <EmptyState
-      role="alert"
-      title={t('errorBoundary.title', 'Something went wrong.')}
-      description={
-        error?.message ?? t('errorBoundary.description', 'An unexpected error occurred.')
-      }
-      actionLabel={t('errorBoundary.tryAgain', 'Try again')}
-      onAction={onRetry}
-    />
+    <div role="alert">
+      <EmptyState
+        title={t('errorBoundary.title', 'Something went wrong.')}
+        description={
+          error?.message || t('errorBoundary.description', 'An unexpected error occurred.')
+        }
+        action={{ label: t('errorBoundary.tryAgain', 'Try again'), onClick: onRetry }}
+      />
+    </div>
   )
 }
 
