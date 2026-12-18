@@ -38,3 +38,14 @@ fn set_percentages_fails_for_non_admin() {
     let non_admin = Address::generate(&env);
     client.set_percentages(&non_admin, &60, &50);
 }
+
+#[test]
+#[should_panic(expected = "UNAUTHORIZED")]
+fn set_percentages_fails_when_admin_arg_is_spoofed() {
+    // Passing a fresh, unregistered address in the admin slot must be
+    // rejected even though the call is otherwise well-formed (#1879).
+    let env = Env::default();
+    let (client, _admin) = setup(&env);
+    let spoofed = Address::generate(&env);
+    client.set_percentages(&spoofed, &10, &10);
+}

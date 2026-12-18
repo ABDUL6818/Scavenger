@@ -745,7 +745,7 @@ impl ScavengerContract {
         Self::only_admin(&env, &admin);
 
         validation::validate_percentage_sum(&env, collector_percentage, owner_percentage);
-        if collector_percentage + owner_percentage > 100 {
+        if collector_percentage.checked_add(owner_percentage).map_or(true, |sum| sum > 100) {
             Self::unlock(&env);
             panic_with_error!(&env, Error::InvalidPercentage);
         }
@@ -5151,7 +5151,7 @@ impl ScavengerContract {
                     total_reward = 0;
                 } else {
                     total_reward = total_reward
-                        .checked_mul(100 - w.contamination_level as i128)
+                        .checked_mul(100i128.checked_sub(w.contamination_level as i128).unwrap_or(0))
                         .unwrap_or_else(|| panic_with_error!(&env, Error::Overflow))
                         / 100;
                 }
