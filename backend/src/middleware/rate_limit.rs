@@ -507,4 +507,71 @@ mod tests {
             RateLimitTier::Admin.config().requests_per_minute
         );
     }
+
+    #[test]
+    fn test_first_matching_route_prefix_wins() {
+        let mw = RateLimitMiddleware::new(
+            RateLimitConfig::default(),
+            web::Data::new(RedisClient::new("redis://localhost").unwrap()),
+        )
+        .route("/api/v1/", RateLimitTier::Premium)
+        .route("/api/v1/admin/", RateLimitTier::Admin);
+
+        // The broader "/api/v1/" prefix is registered first, so it shadows the admin override.
+        let c = mw.config_for_path("/api/v1/admin/users");
+        assert_eq!(
+            c.requests_per_minute,
+            RateLimitTier::Premium.config().requests_per_minute
+        );
+    }
+
+    #[test]
+    fn test_unmatched_path_falls_back_to_default_config() {
+        let default = RateLimitConfig {
+            requests_per_minute: 7,
+            requests_per_hour: 70,
+        };
+        let mw = RateLimitMiddleware::new(
+            default,
+            web::Data::new(RedisClient::new("redis://localhost").unwrap()),
+        )
+        .route("/api/v1/admin/", RateLimitTier::Admin);
+
+        let c = mw.config_for_path("/health");
+        assert_eq!(c.requests_per_minute, 7);
+        assert_eq!(c.requests_per_hour, 70);
+    }
+
+    #[test]
+    fn test_route_limit_exceeded_returns_retry_after_in_window() {
+        let mut state = RateLimitState::new();
+        let route_config = RateLimitConfig {
+            requests_per_minute: 2,
+            requests_per_hour: 100,
+        };
+        let key = "10.0.0.1:/api/v1/admin";
+
+        assert!(state.check_and_record(key, &route_config).is_ok());
+        assert!(state.check_and_record(key, &route_config).is_ok());
+
+        let retry_after = state
+            .check_and_record(key, &route_config)
+            .expect_err("third request inside the minute window must be limited");
+        assert!((1..=60).contains(&retry_after), "retry_after was {retry_after}");
+        assert_eq!(state.metrics.rate_limited_requests, 1);
+    }
+
+    #[test]
+    fn test_route_limits_do_not_share_counters_across_routes() {
+        let mut state = RateLimitState::new();
+        let strict = RateLimitConfig {
+            requests_per_minute: 1,
+            requests_per_hour: 100,
+        };
+        // Exhaust the strict route for this client...
+        assert!(state.check_and_record("ip1:/api/v1/export", &strict).is_ok());
+        assert!(state.check_and_record("ip1:/api/v1/export", &strict).is_err());
+        // ...the same client on a different route keeps its own budget.
+        assert!(state.check_and_record("ip1:/api/v1/search", &strict).is_ok());
+    }
 }
