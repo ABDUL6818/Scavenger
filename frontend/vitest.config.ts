@@ -67,6 +67,13 @@ export default defineConfig({
             VITE_RPC_URL: 'https://testnet.sorobanrpc.com',
             VITE_NETWORK: 'TESTNET'
           }
+        },
+        // Project-level projects do not inherit the root resolve.alias, so the
+        // '@/' prefix must be declared here for unit tests to resolve source imports.
+        resolve: {
+          alias: {
+            '@': path.resolve(__dirname, './src')
+          }
         }
       },
       {
