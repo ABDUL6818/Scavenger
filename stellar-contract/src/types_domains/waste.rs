@@ -184,7 +184,10 @@ impl Material {
 
     /// Calculates reward points based on waste type and weight
     /// Different waste types have different point multipliers
-    pub fn calculate_reward_points(&self) -> u64 {
+    ///
+    /// Returns `Err(Error::Overflow)` instead of panicking when the result
+    /// does not fit in a `u64`.
+    pub fn calculate_reward_points(&self) -> Result<u64, crate::errors::Error> {
         let multiplier = match self.waste_type {
             WasteType::Paper => 1,
             WasteType::PetPlastic => 3,
@@ -196,10 +199,10 @@ impl Material {
         };
 
         // Points = (weight in kg) * multiplier * 10
-        (self.weight / 1000)
+        (self.weight / crate::constants::GRAMS_PER_KG)
             .checked_mul(multiplier)
             .and_then(|v| v.checked_mul(10))
-            .expect("Overflow in reward points calculation")
+            .ok_or(crate::errors::Error::Overflow)
     }
 }
 
