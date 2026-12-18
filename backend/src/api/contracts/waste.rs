@@ -192,6 +192,73 @@ pub fn configure_waste_routes(cfg: &mut web::ServiceConfig) {
 // ── Tests ─────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
+mod serialization_snapshot_tests {
+    //! #1873: wire-format snapshots for the waste DTOs. These pin the JSON
+    //! field names and types clients depend on; a failing snapshot means an
+    //! API change, not a test to be edited casually.
+    use super::*;
+    use serde_json::json;
+
+    fn sample_waste() -> WasteResponse {
+        WasteResponse {
+            waste_id: "w-1".to_string(),
+            participant_id: "p-1".to_string(),
+            waste_type: "plastic".to_string(),
+            quantity_kg: 2.5,
+            status: "registered".to_string(),
+            location: Some("depot-a".to_string()),
+            registered_at: "2026-01-01T00:00:00+00:00".to_string(),
+        }
+    }
+
+    #[test]
+    fn waste_response_serializes_to_snapshot() {
+        let value = serde_json::to_value(sample_waste()).expect("serialize");
+        assert_eq!(
+            value,
+            json!({
+                "waste_id": "w-1",
+                "participant_id": "p-1",
+                "waste_type": "plastic",
+                "quantity_kg": 2.5,
+                "status": "registered",
+                "location": "depot-a",
+                "registered_at": "2026-01-01T00:00:00+00:00"
+            })
+        );
+    }
+
+    #[test]
+    fn waste_response_null_location_serializes_as_null() {
+        let mut waste = sample_waste();
+        waste.location = None;
+        let value = serde_json::to_value(waste).expect("serialize");
+        assert!(value["location"].is_null());
+    }
+
+    #[test]
+    fn waste_list_response_serializes_to_snapshot() {
+        let list = WasteListResponse {
+            wastes: vec![sample_waste()],
+            total: 1,
+        };
+        let value = serde_json::to_value(list).expect("serialize");
+        assert_eq!(value["total"], json!(1));
+        assert_eq!(value["wastes"][0]["waste_id"], json!("w-1"));
+        assert_eq!(value.as_object().map(|o| o.len()), Some(2));
+    }
+
+    #[test]
+    fn waste_response_round_trips_through_json() {
+        let original = sample_waste();
+        let json = serde_json::to_string(&original).expect("serialize");
+        let back: WasteResponse = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.waste_id, original.waste_id);
+        assert_eq!(back.quantity_kg, original.quantity_kg);
+        assert_eq!(back.location, original.location);
+    }
+}
+
 mod tests {
     use super::*;
     use actix_web::{test, web, App};

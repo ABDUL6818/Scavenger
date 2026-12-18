@@ -39,10 +39,8 @@ use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     // #1159: Load all application config from the central config module.
-    let app_config = AppConfig::from_env();
-    app_config
-        .validate()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    // Fail fast: `load` validates before the server starts (#1870).
+    let app_config = AppConfig::load().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
     // #1699: Structured logging via `tracing`. JSON output is the default in
     // production (and whenever `LOG_FORMAT=json`); pretty output is used for
@@ -201,6 +199,7 @@ async fn main() -> std::io::Result<()> {
             // Health
             .route("/health", web::get().to(health_check))
             .route("/ready", web::get().to(readiness_check))
+            .route("/live", web::get().to(liveness_check))
             // ── Route table ──────────────────────────────────────────────────
             // #1697: Every route below points at a controller entry point.
             // Controllers delegate to the service layer, which in turn talks to
@@ -374,20 +373,28 @@ async fn main() -> std::io::Result<()> {
             .route("/api/v1/archival/jobs", web::get().to(archival_api::list_jobs))
             .route("/api/v1/archival/jobs/{id}", web::get().to(archival_api::get_job))
     })
+    .shutdown_timeout(SHUTDOWN_TIMEOUT_SECS)
     .bind("0.0.0.0:8080")?
     .run();
 
+    // #1871: On SIGTERM/Ctrl-C, stop accepting new connections and drain
+    // in-flight requests (bounded by SHUTDOWN_TIMEOUT_SECS). The server keeps
+    // running until the graceful stop completes, so it is never dropped early.
     let srv_handle = srv.handle();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        tracing::info!(
+            timeout_secs = SHUTDOWN_TIMEOUT_SECS,
+            "shutdown signal received, draining connections"
+        );
+        srv_handle.stop(true).await;
+    });
 
-    tokio::select! {
-        result = srv => result,
-        _ = shutdown_signal() => {
-            tracing::info!("shutdown signal received, draining connections");
-            srv_handle.stop(true).await;
-            Ok(())
-        }
-    }
+    srv.await
 }
+
+/// Maximum time (seconds) to wait for in-flight requests during graceful shutdown (#1871).
+const SHUTDOWN_TIMEOUT_SECS: u64 = 30;
 
 /// Wait for SIGTERM or Ctrl-C (SIGINT), whichever arrives first.
 async fn shutdown_signal() {
@@ -455,6 +462,13 @@ async fn health_check() -> HttpResponse {
     }))
 }
 
+/// Liveness probe (#1871): reports only that the process is serving requests.
+/// It deliberately checks no dependencies, so a downstream outage cannot make
+/// the orchestrator restart an otherwise healthy process; use `/ready` for that.
+async fn liveness_check() -> HttpResponse {
+    HttpResponse::Ok().json(serde_json::json!({ "status": "alive" }))
+}
+
 /// Readiness probe: ready only when the Stellar RPC dependency answers (#1714).
 async fn readiness_check(stellar: web::Data<Arc<StellarRpcClient>>) -> HttpResponse {
     let stellar_up = stellar.health_check().await.is_ok();
@@ -479,6 +493,16 @@ mod tests {
         let req = test::TestRequest::get().uri("/health").to_request();
         let resp = test::call_service(&app, req).await;
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[actix_web::test]
+    async fn liveness_route_reports_alive_without_dependencies() {
+        let app = test::init_service(App::new().route("/live", web::get().to(liveness_check))).await;
+        let req = test::TestRequest::get().uri("/live").to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        assert_eq!(body["status"], "alive");
     }
 
     #[actix_web::test]

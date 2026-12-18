@@ -50,7 +50,11 @@ impl ComplianceService {
             ComplianceStatus::Approved // Small amounts auto-approved
         };
 
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        // #1872: a clock set before the Unix epoch is an error, not a panic.
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|e| ComplianceError::CheckFailed(format!("system clock is before the Unix epoch: {e}")))?
+            .as_secs();
 
         Ok(ComplianceResult {
             id: format!("comp_{}_{}", timestamp, request.user_id),
@@ -80,4 +84,40 @@ pub struct ComplianceResult {
     pub status: ComplianceStatus,
     pub details: String,
     pub timestamp: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(amount: i64, user_id: &str) -> CheckRequest {
+        CheckRequest {
+            amount,
+            user_id: user_id.to_string(),
+            metadata: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn small_amount_is_approved_with_timestamped_id() {
+        let svc = ComplianceService::new();
+        let result = svc.check_compliance(request(500, "alice")).await.expect("valid request");
+        assert_eq!(result.status, ComplianceStatus::Approved);
+        assert!(result.id.starts_with("comp_"));
+        assert!(result.timestamp > 0);
+    }
+
+    #[tokio::test]
+    async fn large_amount_is_held_for_review() {
+        let svc = ComplianceService::new();
+        let result = svc.check_compliance(request(50_000, "bob")).await.expect("valid request");
+        assert_eq!(result.status, ComplianceStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn non_positive_amount_is_rejected_without_panicking() {
+        let svc = ComplianceService::new();
+        let err = svc.check_compliance(request(0, "carol")).await.unwrap_err();
+        assert!(matches!(err, ComplianceError::InvalidAmount(_)));
+    }
 }
