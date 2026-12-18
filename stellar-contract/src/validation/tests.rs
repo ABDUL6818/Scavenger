@@ -93,3 +93,43 @@ fn error_variants_are_distinct() {
     assert_ne!(ValidationError::EmptyInput, ValidationError::AmountTooSmall);
     assert_ne!(ValidationError::AmountTooSmall, ValidationError::AmountTooLarge);
 }
+
+// ---------------------------------------------------------------------------
+// Centralised helper validators (issue #1889)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn percentage_sum_at_100_is_accepted() {
+    let env = soroban_sdk::Env::default();
+    validate_percentage_sum(&env, 60, 40);
+}
+
+#[test]
+#[should_panic]
+fn percentage_sum_over_100_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    validate_percentage_sum(&env, 60, 41);
+}
+
+#[test]
+fn string_at_max_len_is_accepted() {
+    let env = soroban_sdk::Env::default();
+    let s = soroban_sdk::String::from_str(&env, "abcd");
+    validate_string(&env, &s, 4, "name");
+}
+
+#[test]
+#[should_panic]
+fn string_over_max_len_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    let s = soroban_sdk::String::from_str(&env, "abcde");
+    validate_string(&env, &s, 4, "name");
+}
+
+#[test]
+#[should_panic]
+fn empty_string_is_rejected() {
+    let env = soroban_sdk::Env::default();
+    let s = soroban_sdk::String::from_str(&env, "");
+    validate_string_not_empty(&env, &s, "name");
+}

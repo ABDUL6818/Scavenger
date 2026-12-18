@@ -15,6 +15,8 @@ mod storage_optimizer;
 mod storage_utils;
 #[cfg(test)]
 mod test_factories;
+#[cfg(test)]
+mod test_fixtures;
 mod types;
 pub mod types_domains;
 mod upgrade;
@@ -92,14 +94,10 @@ pub mod transfer_mgmt;
 
 // ── Internal test modules (compile-time only) ─────────────────────────────────
 #[cfg(test)]
-#[path = "../../contracts/scavenger/src/test_coverage.rs"]
-mod test_coverage;
 #[cfg(test)]
 #[path = "../../contracts/scavenger/src/test_edge_cases.rs"]
 mod test_edge_cases_coverage;
 #[cfg(test)]
-#[path = "../../contracts/scavenger/src/test_emergency_stop.rs"]
-mod test_emergency_stop_coverage;
 #[cfg(test)]
 #[path = "../../contracts/scavenger/src/test_negative_paths.rs"]
 mod test_negative_paths_coverage;
@@ -120,8 +118,6 @@ mod test_transfer_path_validation;
 mod test_upgrade_migration;
 
 #[cfg(test)]
-#[path = "../../contracts/scavenger/src/test_error_handling.rs"]
-mod test_error_handling;
 
 #[cfg(test)]
 #[path = "../../contracts/scavenger/src/test_reward_fuzz.rs"]

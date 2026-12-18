@@ -17,17 +17,13 @@ use soroban_sdk::{symbol_short, testutils::Address as _, Address, Env, String};
 use crate::storage_keys::CONTRACT_VERSION;
 use crate::upgrade::{ProxyState, UpgradeHistory, UpgradeProposal, UpgradeStatus};
 use crate::versioning::{check_version_transition, ApiVersion};
+use crate::test_fixtures::setup_admin_contract;
 use crate::{ParticipantRole, ScavengerContract, ScavengerContractClient, WasteType};
 
 // ── Setup helper ──────────────────────────────────────────────────────────────
 
 fn setup(env: &Env) -> (ScavengerContractClient<'_>, Address) {
-    let contract_id = env.register_contract(None, ScavengerContract);
-    let client = ScavengerContractClient::new(env, &contract_id);
-    let admin = Address::generate(env);
-    env.mock_all_auths();
-    client.initialize_admin(&admin);
-    (client, admin)
+    setup_admin_contract(env)
 }
 
 // ── Storage key constant tests ────────────────────────────────────────────────
@@ -344,4 +340,28 @@ fn test_contract_version_stored_on_initialize() {
     assert_eq!(CONTRACT_VERSION.to_string(), "CTRCT_VER");
     // After initialize_admin the contract must expose version == 2 (ApiVersion::V2).
     assert_eq!(client.get_contract_version(), 2u32);
+}
+
+// ── Storage migration across versions (issue #1886) ──────────────────────────
+
+/// Re-running `initialize_admin` on an upgraded/initialised contract must be
+/// rejected and must not rewrite the stored contract version.
+#[test]
+fn test_reinitialize_does_not_change_stored_version() {
+    let env = Env::default();
+    let (client, _admin) = setup(&env);
+    let second_admin = Address::generate(&env);
+    assert!(client.try_initialize_admin(&second_admin).is_err());
+    assert_eq!(client.get_contract_version(), 2u32);
+}
+
+/// Every version pair must resolve to the documented outcome, so a migration
+/// from any supported version to the current one is accepted exactly once.
+#[test]
+fn test_version_transition_matrix_matches_policy() {
+    assert_eq!(check_version_transition(1, 2), Ok(true));
+    assert_eq!(check_version_transition(2, 2), Ok(false));
+    assert!(check_version_transition(2, 1).is_err());
+    assert!(check_version_transition(1, 0).is_err());
+    assert!(check_version_transition(1, 99).is_err());
 }
